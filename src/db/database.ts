@@ -34,8 +34,10 @@ const SCHEMA = `
     category_id  INTEGER NOT NULL REFERENCES categories(id),
     spent_at     TEXT NOT NULL,
     deleted_at   TEXT,
-    details      TEXT NOT NULL DEFAULT '',
-    payment_mode TEXT NOT NULL DEFAULT 'UPI'
+    details       TEXT NOT NULL DEFAULT '',
+    payment_mode  TEXT NOT NULL DEFAULT 'UPI',
+    reminder_at   TEXT NOT NULL DEFAULT '',
+    reminder_done INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS income (
@@ -84,12 +86,14 @@ const SCHEMA = `
   );
 
   CREATE TABLE IF NOT EXISTS notes (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    title      TEXT NOT NULL,
-    content    TEXT NOT NULL DEFAULT '',
-    is_locked  INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    title         TEXT NOT NULL,
+    content       TEXT NOT NULL DEFAULT '',
+    is_locked     INTEGER NOT NULL DEFAULT 0,
+    reminder_at   TEXT NOT NULL DEFAULT '',
+    reminder_done INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS expense_templates (
@@ -192,6 +196,23 @@ async function ensureNotesLockedColumn(conn: SQLiteDBConnection): Promise<void> 
   }
 }
 
+async function ensureReminderColumns(conn: SQLiteDBConnection): Promise<void> {
+  for (const table of ['expenses', 'notes'] as const) {
+    const info = await conn.query(`PRAGMA table_info(${table})`);
+    const columns = (info.values ?? []) as { name?: string }[];
+    if (!columns.some((col) => col.name === 'reminder_at')) {
+      await conn.execute(
+        `ALTER TABLE ${table} ADD COLUMN reminder_at TEXT NOT NULL DEFAULT ''`
+      );
+    }
+    if (!columns.some((col) => col.name === 'reminder_done')) {
+      await conn.execute(
+        `ALTER TABLE ${table} ADD COLUMN reminder_done INTEGER NOT NULL DEFAULT 0`
+      );
+    }
+  }
+}
+
 // Copy any legacy single-value monthly advances into dated entries once
 async function migrateLegacyTiffinAdvances(conn: SQLiteDBConnection): Promise<void> {
   const legacyRes = await conn.query(
@@ -253,6 +274,7 @@ async function openDb(): Promise<SQLiteDBConnection> {
   await ensureCategoriesParentColumn(conn);
   await ensureShoppingPriceColumn(conn);
   await ensureNotesLockedColumn(conn);
+  await ensureReminderColumns(conn);
   await migrateLegacyTiffinAdvances(conn);
 
   // Add the starter categories, skipping any that already exist

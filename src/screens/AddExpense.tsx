@@ -22,6 +22,7 @@ import {
   formatMonthKey,
   formatTimeInputValue,
 } from '../db/ranges';
+import { scheduleReminderNotification } from '../notifications/reminderService';
 import { type TiffinBillPrefill } from './TiffinTracker';
 
 interface AddExpenseProps {
@@ -108,6 +109,14 @@ export default function AddExpense({
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(
     () => editingExpense?.payment_mode ?? 'UPI'
   );
+  const [reminderDate, setReminderDate] = useState(() =>
+    editingExpense?.reminder_at ? editingExpense.reminder_at.slice(0, 10) : ''
+  );
+  const [reminderTime, setReminderTime] = useState(() =>
+    editingExpense?.reminder_at && editingExpense.reminder_at.length >= 16
+      ? editingExpense.reminder_at.slice(11, 16)
+      : '06:00'
+  );
 
   // Income form fields
   const [incomeAmount, setIncomeAmount] = useState('');
@@ -188,6 +197,9 @@ export default function AddExpense({
     const finalDetails = notes.trim();
     const amountPaise = Math.round(rupees * 100);
     const spentAt = combineLocalDateAndTime(dateStr, timeStr);
+    const reminderAt = reminderDate
+      ? `${reminderDate}T${reminderTime || '06:00'}`
+      : '';
 
     setSaving(true);
     setError('');
@@ -202,7 +214,15 @@ export default function AddExpense({
           categoryId,
           spentAt,
           finalDetails,
-          paymentMode
+          paymentMode,
+          reminderAt
+        );
+        await scheduleReminderNotification(
+          'expense',
+          editingExpense.id,
+          finalDescription,
+          reminderAt,
+          { amountPaise }
         );
         onSaved();
       } else {
@@ -222,7 +242,15 @@ export default function AddExpense({
           categoryId,
           spentAt,
           finalDetails,
-          paymentMode
+          paymentMode,
+          reminderAt
+        );
+        await scheduleReminderNotification(
+          'expense',
+          newExpenseId,
+          finalDescription,
+          reminderAt,
+          { amountPaise }
         );
 
         if (shoppingPrefill) {
@@ -445,6 +473,42 @@ export default function AddExpense({
                 onChange={(e) => setNotes(e.target.value)}
               />
             </label>
+
+            <div className="form-row-2">
+              <label className="field">
+                <span className="reminder-label-row">
+                  <span>Reminder Date (optional)</span>
+                  {reminderDate && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setReminderDate('');
+                        setReminderTime('06:00');
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </span>
+                <input
+                  type="date"
+                  value={reminderDate}
+                  onChange={(e) => setReminderDate(e.target.value)}
+                />
+              </label>
+
+              {reminderDate && (
+                <label className="field">
+                  Reminder Time
+                  <input
+                    type="time"
+                    value={reminderTime}
+                    onChange={(e) => setReminderTime(e.target.value || '06:00')}
+                  />
+                </label>
+              )}
+            </div>
 
             {error && <p className="error">{error}</p>}
             {successMsg && <p className="success">{successMsg}</p>}

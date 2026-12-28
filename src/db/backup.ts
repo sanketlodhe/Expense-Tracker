@@ -139,6 +139,8 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
       note: item.note,
       details,
       payment_mode: paymentMode,
+      reminder_at: typeof item.reminder_at === 'string' ? item.reminder_at : '',
+      reminder_done: item.reminder_done === 1 || item.reminder_done === true ? 1 : 0,
       category_id: item.category_id,
       spent_at: item.spent_at,
       deleted_at: deletedAt,
@@ -202,6 +204,8 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
         title: item.title,
         content: item.content,
         is_locked: item.is_locked === 1 || item.is_locked === true ? 1 : 0,
+        reminder_at: typeof item.reminder_at === 'string' ? item.reminder_at : '',
+        reminder_done: item.reminder_done === 1 || item.reminder_done === true ? 1 : 0,
         created_at: item.created_at,
         updated_at: item.updated_at,
       });

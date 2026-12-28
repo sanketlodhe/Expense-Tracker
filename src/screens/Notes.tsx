@@ -12,6 +12,10 @@ import {
   authenticateFingerprintOnly,
   isStrictFingerprintAvailable,
 } from '../auth/budgetLock';
+import {
+  cancelReminderNotification,
+  scheduleReminderNotification,
+} from '../notifications/reminderService';
 import { SideMenuButton } from '../components/SideDrawer';
 import {
   type NoteEntry,
@@ -47,6 +51,8 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [isLocked, setIsLocked] = useState(false);
+  const [reminderDate, setReminderDate] = useState('');
+  const [reminderTime, setReminderTime] = useState('06:00');
   const [deleteDoubleChecked, setDeleteDoubleChecked] = useState(false);
 
   async function loadNotes() {
@@ -127,6 +133,8 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
     setTitle('');
     setContent('');
     setIsLocked(false);
+    setReminderDate('');
+    setReminderTime('06:00');
     setError('');
     setFeedback('');
     setEditorOpen(true);
@@ -156,6 +164,12 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
     setTitle(note.title);
     setContent(note.content);
     setIsLocked(note.is_locked === 1);
+    setReminderDate(note.reminder_at ? note.reminder_at.slice(0, 10) : '');
+    setReminderTime(
+      note.reminder_at && note.reminder_at.length >= 16
+        ? note.reminder_at.slice(11, 16)
+        : '06:00'
+    );
     setEditorOpen(true);
   }
 
@@ -206,15 +220,25 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
       }
     }
 
+    const reminderAt = reminderDate
+      ? `${reminderDate}T${reminderTime || '06:00'}`
+      : '';
+
     setBusy(true);
     setError('');
     setFeedback('');
     try {
       if (editingNote) {
-        await updateNote(editingNote.id, cleanTitle, content, isLocked);
+        await updateNote(editingNote.id, cleanTitle, content, isLocked, reminderAt);
+        await scheduleReminderNotification('note', editingNote.id, cleanTitle, reminderAt, {
+          isLocked,
+        });
         setFeedback('Personal data updated.');
       } else {
-        await addNote(cleanTitle, content, isLocked);
+        const savedId = await addNote(cleanTitle, content, isLocked, reminderAt);
+        await scheduleReminderNotification('note', savedId, cleanTitle, reminderAt, {
+          isLocked,
+        });
         showSuccessToast('Personal data saved');
       }
       setEditorOpen(false);
@@ -248,6 +272,7 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
     setFeedback('');
     try {
       await deleteNote(deletingNote.id);
+      await cancelReminderNotification('note', deletingNote.id);
       setDeletingNote(null);
       setDeleteDoubleChecked(false);
       setViewingNote(null);
@@ -437,6 +462,43 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
                   </span>
                 </span>
               </label>
+              <div className="form-row-2">
+                <label className="field">
+                  <span className="reminder-label-row">
+                    <span>Reminder Date (optional)</span>
+                    {reminderDate && (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => {
+                          setReminderDate('');
+                          setReminderTime('06:00');
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </span>
+                  <input
+                    type="date"
+                    value={reminderDate}
+                    onChange={(event) => setReminderDate(event.target.value)}
+                  />
+                </label>
+
+                {reminderDate && (
+                  <label className="field">
+                    Reminder Time
+                    <input
+                      type="time"
+                      value={reminderTime}
+                      onChange={(event) =>
+                        setReminderTime(event.target.value || '06:00')
+                      }
+                    />
+                  </label>
+                )}
+              </div>
               <div className="notes-editor-meta">
                 <span>{content.length.toLocaleString('en-IN')} / {CONTENT_LIMIT.toLocaleString('en-IN')}</span>
                 <span>Saved only on this device</span>

@@ -55,6 +55,8 @@ export interface Expense {
   note: string;
   details: string;
   payment_mode?: PaymentMode;
+  reminder_at?: string;
+  reminder_done?: number;
   category_id: number;
   spent_at: string; // ISO date and time
   category_name: string;
@@ -119,6 +121,8 @@ export interface RawExpenseRow {
   spent_at: string;
   deleted_at: string | null;
   payment_mode?: PaymentMode;
+  reminder_at?: string;
+  reminder_done?: number;
 }
 
 // Raw income row as stored in SQLite
@@ -134,8 +138,19 @@ export interface NoteEntry {
   title: string;
   content: string;
   is_locked: number;
+  reminder_at?: string;
+  reminder_done?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface DueReminderItem {
+  source: 'expense' | 'note';
+  id: number;
+  title: string;
+  reminder_at: string;
+  amount_paise?: number;
+  is_locked?: boolean;
 }
 
 export type ShoppingCategory =
@@ -467,7 +482,7 @@ export async function deleteCategory(id: number): Promise<void> {
 export async function getNotes(): Promise<NoteEntry[]> {
   const db = await getDb();
   const result = await db.query(
-    'SELECT id, title, content, COALESCE(is_locked, 0) AS is_locked, created_at, updated_at FROM notes ORDER BY updated_at DESC, id DESC'
+    "SELECT id, title, content, COALESCE(is_locked, 0) AS is_locked, COALESCE(reminder_at, '') AS reminder_at, COALESCE(reminder_done, 0) AS reminder_done, created_at, updated_at FROM notes ORDER BY updated_at DESC, id DESC"
   );
   return (result.values ?? []) as NoteEntry[];
 }
@@ -476,13 +491,14 @@ export async function getNotes(): Promise<NoteEntry[]> {
 export async function addNote(
   title: string,
   content: string,
-  isLocked = false
+  isLocked = false,
+  reminderAt = ''
 ): Promise<number> {
   const db = await getDb();
   const now = new Date().toISOString();
   const result = await db.run(
-    'INSERT INTO notes (title, content, is_locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-    [title.trim(), content.trim(), isLocked ? 1 : 0, now, now]
+    'INSERT INTO notes (title, content, is_locked, reminder_at, reminder_done, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
+    [title.trim(), content.trim(), isLocked ? 1 : 0, reminderAt.trim(), now, now]
   );
   if (typeof result.changes?.lastId === 'number') {
     return result.changes.lastId;
@@ -491,17 +507,30 @@ export async function addNote(
   return Number((fallback.values?.[0] as { id?: number } | undefined)?.id ?? 0);
 }
 
-// Update a note's title, body, and lock flag while preserving its original creation date
+// Update a note's title, body, lock flag, and reminder while preserving its original creation date
 export async function updateNote(
   id: number,
   title: string,
   content: string,
-  isLocked = false
+  isLocked = false,
+  reminderAt = ''
 ): Promise<void> {
   const db = await getDb();
+  const cleanReminder = reminderAt.trim();
+  const existing = await db.query(
+    "SELECT COALESCE(reminder_at, '') AS reminder_at, COALESCE(reminder_done, 0) AS reminder_done FROM notes WHERE id = ?",
+    [id]
+  );
+  const prev = existing.values?.[0] as
+    | { reminder_at?: string; reminder_done?: number }
+    | undefined;
+  const keepDone =
+    cleanReminder !== '' && prev?.reminder_at === cleanReminder
+      ? prev?.reminder_done ?? 0
+      : 0;
   await db.run(
-    'UPDATE notes SET title = ?, content = ?, is_locked = ?, updated_at = ? WHERE id = ?',
-    [title.trim(), content.trim(), isLocked ? 1 : 0, new Date().toISOString(), id]
+    'UPDATE notes SET title = ?, content = ?, is_locked = ?, reminder_at = ?, reminder_done = ?, updated_at = ? WHERE id = ?',
+    [title.trim(), content.trim(), isLocked ? 1 : 0, cleanReminder, keepDone, new Date().toISOString(), id]
   );
 }
 
@@ -518,12 +547,13 @@ export async function addExpense(
   categoryId: number,
   spentAt: string,
   details = '',
-  paymentMode: PaymentMode = 'UPI'
+  paymentMode: PaymentMode = 'UPI',
+  reminderAt = ''
 ): Promise<number> {
   const db = await getDb();
   const res = await db.run(
-    'INSERT INTO expenses (amount, note, category_id, spent_at, details, payment_mode) VALUES (?, ?, ?, ?, ?, ?)',
-    [amountPaise, note, categoryId, spentAt, details, paymentMode]
+    'INSERT INTO expenses (amount, note, category_id, spent_at, details, payment_mode, reminder_at, reminder_done) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
+    [amountPaise, note, categoryId, spentAt, details, paymentMode, reminderAt.trim()]
   );
   await recordLog('Expenses', 'Added expense');
   if (typeof res.changes?.lastId === 'number') {
@@ -533,7 +563,7 @@ export async function addExpense(
   return Number((fallback.values?.[0] as { id?: number } | undefined)?.id ?? 0);
 }
 
-// Update an existing expense's amount, description, category, timestamp, notes, and payment mode
+// Update an existing expense's amount, description, category, timestamp, notes, payment mode, and reminder
 export async function updateExpense(
   id: number,
   amountPaise: number,
@@ -541,18 +571,32 @@ export async function updateExpense(
   categoryId: number,
   spentAt?: string,
   details = '',
-  paymentMode: PaymentMode = 'UPI'
+  paymentMode: PaymentMode = 'UPI',
+  reminderAt = ''
 ): Promise<void> {
   const db = await getDb();
+  const cleanReminder = reminderAt.trim();
+  const existing = await db.query(
+    "SELECT COALESCE(reminder_at, '') AS reminder_at, COALESCE(reminder_done, 0) AS reminder_done FROM expenses WHERE id = ?",
+    [id]
+  );
+  const prev = existing.values?.[0] as
+    | { reminder_at?: string; reminder_done?: number }
+    | undefined;
+  const keepDone =
+    cleanReminder !== '' && prev?.reminder_at === cleanReminder
+      ? prev?.reminder_done ?? 0
+      : 0;
+
   if (spentAt !== undefined) {
     await db.run(
-      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, spent_at = ?, details = ?, payment_mode = ? WHERE id = ?',
-      [amountPaise, note, categoryId, spentAt, details, paymentMode, id]
+      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, spent_at = ?, details = ?, payment_mode = ?, reminder_at = ?, reminder_done = ? WHERE id = ?',
+      [amountPaise, note, categoryId, spentAt, details, paymentMode, cleanReminder, keepDone, id]
     );
   } else {
     await db.run(
-      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, details = ?, payment_mode = ? WHERE id = ?',
-      [amountPaise, note, categoryId, details, paymentMode, id]
+      'UPDATE expenses SET amount = ?, note = ?, category_id = ?, details = ?, payment_mode = ?, reminder_at = ?, reminder_done = ? WHERE id = ?',
+      [amountPaise, note, categoryId, details, paymentMode, cleanReminder, keepDone, id]
     );
   }
   await recordLog('Expenses', 'Updated expense');
@@ -581,6 +625,8 @@ export async function getRecentExpenses(limit = 10): Promise<Expense[]> {
   const result = await db.query(
     `SELECT e.id, e.amount, e.note, COALESCE(e.details, '') AS details,
             COALESCE(e.payment_mode, 'UPI') AS payment_mode,
+            COALESCE(e.reminder_at, '') AS reminder_at,
+            COALESCE(e.reminder_done, 0) AS reminder_done,
             e.category_id, e.spent_at,
             c.name AS category_name, c.color AS category_color,
             p.id AS parent_category_id, p.name AS parent_category_name
@@ -605,6 +651,8 @@ export async function getExpensesInRange(
   const result = await db.query(
     `SELECT e.id, e.amount, e.note, COALESCE(e.details, '') AS details,
             COALESCE(e.payment_mode, 'UPI') AS payment_mode,
+            COALESCE(e.reminder_at, '') AS reminder_at,
+            COALESCE(e.reminder_done, 0) AS reminder_done,
             e.category_id, e.spent_at,
             c.name AS category_name, c.color AS category_color,
             p.id AS parent_category_id, p.name AS parent_category_name
@@ -616,6 +664,72 @@ export async function getExpensesInRange(
     params
   );
   return (result.values ?? []) as Expense[];
+}
+
+// Load all pending reminders due on or before todayKey (YYYY-MM-DD)
+export async function getDueReminders(todayKey: string): Promise<DueReminderItem[]> {
+  const db = await getDb();
+  const [expRes, noteRes] = await Promise.all([
+    db.query(
+      `SELECT id, note, amount, reminder_at
+         FROM expenses
+        WHERE deleted_at IS NULL
+          AND COALESCE(reminder_at, '') != ''
+          AND COALESCE(reminder_done, 0) = 0
+          AND substr(reminder_at, 1, 10) <= ?`,
+      [todayKey]
+    ),
+    db.query(
+      `SELECT id, title, COALESCE(is_locked, 0) AS is_locked, reminder_at
+         FROM notes
+        WHERE COALESCE(reminder_at, '') != ''
+          AND COALESCE(reminder_done, 0) = 0
+          AND substr(reminder_at, 1, 10) <= ?`,
+      [todayKey]
+    ),
+  ]);
+
+  const items: DueReminderItem[] = [];
+  for (const row of (expRes.values ?? []) as {
+    id: number;
+    note: string;
+    amount: number;
+    reminder_at: string;
+  }[]) {
+    items.push({
+      source: 'expense',
+      id: row.id,
+      title: row.note,
+      amount_paise: row.amount,
+      reminder_at: row.reminder_at,
+    });
+  }
+  for (const row of (noteRes.values ?? []) as {
+    id: number;
+    title: string;
+    is_locked: number;
+    reminder_at: string;
+  }[]) {
+    items.push({
+      source: 'note',
+      id: row.id,
+      title: row.title,
+      is_locked: row.is_locked === 1,
+      reminder_at: row.reminder_at,
+    });
+  }
+
+  return items.sort((a, b) => a.reminder_at.localeCompare(b.reminder_at));
+}
+
+// Mark an expense or Personal Data reminder as completed
+export async function markReminderDone(
+  source: 'expense' | 'note',
+  id: number
+): Promise<void> {
+  const db = await getDb();
+  const table = source === 'expense' ? 'expenses' : 'notes';
+  await db.run(`UPDATE ${table} SET reminder_done = 1 WHERE id = ?`, [id]);
 }
 
 // Total spent and entry count for the selected range, skipping soft-deleted rows
@@ -1506,7 +1620,7 @@ export async function exportAllData(): Promise<BackupPayload> {
     await Promise.all([
       db.query('SELECT id, name, color, parent_id FROM categories ORDER BY id'),
       db.query(
-        "SELECT id, amount, note, COALESCE(details, '') AS details, COALESCE(payment_mode, 'UPI') AS payment_mode, category_id, spent_at, deleted_at FROM expenses ORDER BY id"
+        "SELECT id, amount, note, COALESCE(details, '') AS details, COALESCE(payment_mode, 'UPI') AS payment_mode, COALESCE(reminder_at, '') AS reminder_at, COALESCE(reminder_done, 0) AS reminder_done, category_id, spent_at, deleted_at FROM expenses ORDER BY id"
       ),
       db.query('SELECT id, amount, month, source FROM income ORDER BY id'),
       db.query('SELECT id, month, category_id, amount FROM budgets ORDER BY id'),
@@ -1523,7 +1637,7 @@ export async function exportAllData(): Promise<BackupPayload> {
         "SELECT id, month, paid_on, amount_paise, COALESCE(note, '') AS note, created_at FROM tiffin_advance_entries ORDER BY id"
       ),
       db.query(
-        'SELECT id, title, content, COALESCE(is_locked, 0) AS is_locked, created_at, updated_at FROM notes ORDER BY id'
+        "SELECT id, title, content, COALESCE(is_locked, 0) AS is_locked, COALESCE(reminder_at, '') AS reminder_at, COALESCE(reminder_done, 0) AS reminder_done, created_at, updated_at FROM notes ORDER BY id"
       ),
       db.query(
         'SELECT id, label, amount, category_id, created_at FROM expense_templates ORDER BY id'
@@ -1598,12 +1712,14 @@ export async function importBackupData(
 
       for (const e of backup.expenses) {
         await db.run(
-          'INSERT INTO expenses (amount, note, details, payment_mode, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO expenses (amount, note, details, payment_mode, reminder_at, reminder_done, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             e.amount,
             e.note,
             e.details ?? '',
             e.payment_mode ?? 'UPI',
+            e.reminder_at ?? '',
+            e.reminder_done ? 1 : 0,
             e.category_id,
             e.spent_at,
             e.deleted_at ?? null,
@@ -1704,8 +1820,16 @@ export async function importBackupData(
 
       for (const note of backupNotes) {
         await db.run(
-          'INSERT INTO notes (title, content, is_locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-          [note.title, note.content, note.is_locked ? 1 : 0, note.created_at, note.updated_at],
+          'INSERT INTO notes (title, content, is_locked, reminder_at, reminder_done, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [
+            note.title,
+            note.content,
+            note.is_locked ? 1 : 0,
+            note.reminder_at ?? '',
+            note.reminder_done ? 1 : 0,
+            note.created_at,
+            note.updated_at,
+          ],
           false
         );
         notesImported += 1;
@@ -1792,12 +1916,14 @@ export async function importBackupData(
           continue;
         }
         await db.run(
-          'INSERT INTO expenses (amount, note, details, payment_mode, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO expenses (amount, note, details, payment_mode, reminder_at, reminder_done, category_id, spent_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             e.amount,
             e.note,
             e.details ?? '',
             e.payment_mode ?? 'UPI',
+            e.reminder_at ?? '',
+            e.reminder_done ? 1 : 0,
             localCategoryId,
             e.spent_at,
             e.deleted_at ?? null,
@@ -1998,8 +2124,16 @@ export async function importBackupData(
         const sig = JSON.stringify([note.title, note.content, note.created_at]);
         if (existingNoteKeys.has(sig)) continue;
         await db.run(
-          'INSERT INTO notes (title, content, is_locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-          [note.title, note.content, note.is_locked ? 1 : 0, note.created_at, note.updated_at],
+          'INSERT INTO notes (title, content, is_locked, reminder_at, reminder_done, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [
+            note.title,
+            note.content,
+            note.is_locked ? 1 : 0,
+            note.reminder_at ?? '',
+            note.reminder_done ? 1 : 0,
+            note.created_at,
+            note.updated_at,
+          ],
           false
         );
         existingNoteKeys.add(sig);

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DonutChart } from '../components/Charts';
 import BudgetUnlockModal from '../components/BudgetUnlockModal';
 import {
+  BellIcon,
   CategoryIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -12,7 +13,6 @@ import {
   MoonIcon,
   SunIcon,
   UtensilsIcon,
-  WalletIcon,
   XIcon,
 } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
@@ -20,16 +20,19 @@ import { showSuccessToast } from '../components/toastService';
 import TransactionModal from '../components/TransactionModal';
 import {
   type CategorySpend,
+  type DueReminderItem,
   type Expense,
   type TiffinLogRow,
   type TiffinMonthSummary,
   type TiffinType,
   addExtraTiffin,
   getBudgetsForMonth,
+  getDueReminders,
   getExpensesInRange,
   getTiffinLogsForDate,
   getTiffinLogsForMonth,
   getTiffinRates,
+  markReminderDone,
   restoreExpense,
   setTiffinSlot,
   softDeleteExpense,
@@ -38,6 +41,7 @@ import {
   summaryForRange,
   upsertBudget,
 } from '../db/queries';
+import { cancelReminderNotification } from '../notifications/reminderService';
 import {
   formatDateInputValue,
   formatMonthKey,
@@ -108,6 +112,9 @@ export default function Home({
   const [selectedTx, setSelectedTx] = useState<Expense | null>(null);
   const [showBudgetSheet, setShowBudgetSheet] = useState(false);
   const [showUnlockModal, setShowUnlockModal] = useState(false);
+  const [dueReminders, setDueReminders] = useState<DueReminderItem[]>([]);
+  const [showRemindersSheet, setShowRemindersSheet] = useState(false);
+  const [reminderBusyKey, setReminderBusyKey] = useState<string | null>(null);
   const [budgetDraft, setBudgetDraft] = useState('');
   const [budgetError, setBudgetError] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
@@ -143,6 +150,7 @@ export default function Home({
       summaryForRange(dFrom, dTo),
       getTiffinLogsForDate(todayKey),
       getTiffinLogsForMonth(monthKey),
+      getDueReminders(todayKey),
     ])
       .then(
         ([
@@ -153,6 +161,7 @@ export default function Home({
           tSummary,
           todayTiffin,
           monthTiffin,
+          remindersRes,
         ]) => {
           if (cancelled) return;
           const overall = budgets.find((b) => b.category_id === 0);
@@ -163,6 +172,7 @@ export default function Home({
           setTodayTotal(tSummary.totalSpent);
           setTodayTiffinLogs(todayTiffin);
           setMonthTiffinSummary(summarizeTiffinLogs(monthTiffin));
+          setDueReminders(remindersRes);
           setError('');
           setLoadedKey(requestKey);
         }
@@ -303,9 +313,6 @@ export default function Home({
       <header className="top-header">
         <div className="top-header-left">
           <SideMenuButton onClick={onOpenNavigation} />
-          <span className="brand-mark" aria-hidden="true">
-            <WalletIcon size={18} />
-          </span>
           <div>
             <h1 className="screen-title">Expense Tracker</h1>
             <p className="screen-subtitle">{monthLabel}</p>
@@ -313,6 +320,17 @@ export default function Home({
         </div>
 
         <div className="header-actions">
+          <button
+            type="button"
+            className="icon-btn notif-bell-btn"
+            aria-label={`Reminders (${dueReminders.length} due)`}
+            onClick={() => setShowRemindersSheet(true)}
+          >
+            <BellIcon size={18} />
+            {dueReminders.length > 0 && (
+              <span className="notif-badge">{dueReminders.length}</span>
+            )}
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -790,6 +808,98 @@ export default function Home({
             onUnlockBudgets();
           }}
         />
+      )}
+
+      {/* Due Reminders Sheet */}
+      {showRemindersSheet && (
+        <div
+          className="sheet-backdrop"
+          onClick={() => setShowRemindersSheet(false)}
+        >
+          <section
+            className="sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="home-reminders-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sheet-top">
+              <div>
+                <h2 id="home-reminders-title">Reminders</h2>
+                <p className="muted">
+                  {dueReminders.length === 0
+                    ? 'Nothing due today'
+                    : `${dueReminders.length} due today or earlier`}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close reminders"
+                onClick={() => setShowRemindersSheet(false)}
+              >
+                <XIcon size={18} />
+              </button>
+            </div>
+
+            {dueReminders.length === 0 ? (
+              <div className="empty-state">
+                <p className="muted">
+                  Add a reminder date on any Expense or Personal Data entry to see it here.
+                </p>
+              </div>
+            ) : (
+              <div className="reminder-list">
+                {dueReminders.map((item) => {
+                  const key = `${item.source}:${item.id}`;
+                  const [datePart, timePart] = item.reminder_at.split('T');
+                  const dateLabel = datePart
+                    ? format(new Date(`${datePart}T00:00:00`), 'd MMM')
+                    : '';
+                  return (
+                    <div className="reminder-row" key={key}>
+                      <div className="reminder-info">
+                        <span className="reminder-title">
+                          {item.is_locked && <LockIcon size={14} />}
+                          <strong>{item.title}</strong>
+                        </span>
+                        <span className="reminder-meta">
+                          {item.source === 'expense' ? 'Expense' : 'Personal Data'}
+                          {typeof item.amount_paise === 'number' && item.amount_paise > 0
+                            ? ` - ${formatRupees(item.amount_paise)}`
+                            : ''}
+                          {dateLabel ? ` - ${dateLabel}` : ''}
+                          {timePart ? ` at ${timePart}` : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="secondary reminder-done-btn"
+                        disabled={reminderBusyKey === key}
+                        onClick={async () => {
+                          setReminderBusyKey(key);
+                          try {
+                            await markReminderDone(item.source, item.id);
+                            await cancelReminderNotification(item.source, item.id);
+                            setDueReminders((prev) =>
+                              prev.filter(
+                                (r) => !(r.source === item.source && r.id === item.id)
+                              )
+                            );
+                          } finally {
+                            setReminderBusyKey(null);
+                          }
+                        }}
+                      >
+                        {reminderBusyKey === key ? '...' : 'Done'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* Undo Snackbar */}
