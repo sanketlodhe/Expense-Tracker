@@ -133,6 +133,7 @@ export interface NoteEntry {
   id: number;
   title: string;
   content: string;
+  is_locked: number;
   created_at: string;
   updated_at: string;
 }
@@ -157,6 +158,7 @@ export interface ShoppingItem {
   priority: ShoppingPriority;
   expected_purchase_date: string | null;
   notes: string;
+  price_paise: number;
   status: ShoppingStatus;
   completed_at: string | null;
   expense_id: number | null;
@@ -465,18 +467,22 @@ export async function deleteCategory(id: number): Promise<void> {
 export async function getNotes(): Promise<NoteEntry[]> {
   const db = await getDb();
   const result = await db.query(
-    'SELECT id, title, content, created_at, updated_at FROM notes ORDER BY updated_at DESC, id DESC'
+    'SELECT id, title, content, COALESCE(is_locked, 0) AS is_locked, created_at, updated_at FROM notes ORDER BY updated_at DESC, id DESC'
   );
   return (result.values ?? []) as NoteEntry[];
 }
 
 // Add a note and return its database ID
-export async function addNote(title: string, content: string): Promise<number> {
+export async function addNote(
+  title: string,
+  content: string,
+  isLocked = false
+): Promise<number> {
   const db = await getDb();
   const now = new Date().toISOString();
   const result = await db.run(
-    'INSERT INTO notes (title, content, created_at, updated_at) VALUES (?, ?, ?, ?)',
-    [title.trim(), content.trim(), now, now]
+    'INSERT INTO notes (title, content, is_locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+    [title.trim(), content.trim(), isLocked ? 1 : 0, now, now]
   );
   if (typeof result.changes?.lastId === 'number') {
     return result.changes.lastId;
@@ -485,16 +491,17 @@ export async function addNote(title: string, content: string): Promise<number> {
   return Number((fallback.values?.[0] as { id?: number } | undefined)?.id ?? 0);
 }
 
-// Update a note's title and body while preserving its original creation date
+// Update a note's title, body, and lock flag while preserving its original creation date
 export async function updateNote(
   id: number,
   title: string,
-  content: string
+  content: string,
+  isLocked = false
 ): Promise<void> {
   const db = await getDb();
   await db.run(
-    'UPDATE notes SET title = ?, content = ?, updated_at = ? WHERE id = ?',
-    [title.trim(), content.trim(), new Date().toISOString(), id]
+    'UPDATE notes SET title = ?, content = ?, is_locked = ?, updated_at = ? WHERE id = ?',
+    [title.trim(), content.trim(), isLocked ? 1 : 0, new Date().toISOString(), id]
   );
 }
 
@@ -973,7 +980,8 @@ export async function getShoppingItems(): Promise<ShoppingItem[]> {
   const db = await getDb();
   const result = await db.query(
     `SELECT s.id, s.name, s.category, s.priority, s.expected_purchase_date,
-            COALESCE(s.notes, '') AS notes, s.status, s.completed_at,
+            COALESCE(s.notes, '') AS notes, COALESCE(s.price_paise, 0) AS price_paise,
+            s.status, s.completed_at,
             s.expense_id, e.id AS linked_expense_id, s.created_at, s.updated_at
        FROM shopping_items s
        LEFT JOIN expenses e ON e.id = s.expense_id AND e.deleted_at IS NULL
@@ -999,26 +1007,28 @@ export async function getShoppingSummary(): Promise<ShoppingSummary> {
   };
 }
 
-// Add a new checklist item (never stores price or quantity)
+// Add a shopping checklist item and its optional price
 export async function addShoppingItem(input: {
   name: string;
   category: ShoppingCategory;
   priority: ShoppingPriority;
   expectedPurchaseDate: string | null;
   notes: string;
+  pricePaise: number;
 }): Promise<number> {
   const db = await getDb();
   const nowIso = new Date().toISOString();
   const res = await db.run(
     `INSERT INTO shopping_items
-       (name, category, priority, expected_purchase_date, notes, status, completed_at, expense_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?)`,
+       (name, category, priority, expected_purchase_date, notes, price_paise, status, completed_at, expense_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?)`,
     [
       input.name.trim(),
       input.category,
       input.priority,
       input.expectedPurchaseDate || null,
       input.notes.trim(),
+      input.pricePaise,
       nowIso,
       nowIso,
     ]
@@ -1039,13 +1049,15 @@ export async function updateShoppingItem(
     priority: ShoppingPriority;
     expectedPurchaseDate: string | null;
     notes: string;
+    pricePaise: number;
   }
 ): Promise<void> {
   const db = await getDb();
   const nowIso = new Date().toISOString();
   await db.run(
     `UPDATE shopping_items
-        SET name = ?, category = ?, priority = ?, expected_purchase_date = ?, notes = ?, updated_at = ?
+        SET name = ?, category = ?, priority = ?, expected_purchase_date = ?, notes = ?,
+            price_paise = ?, updated_at = ?
       WHERE id = ?`,
     [
       input.name.trim(),
@@ -1053,6 +1065,7 @@ export async function updateShoppingItem(
       input.priority,
       input.expectedPurchaseDate || null,
       input.notes.trim(),
+      input.pricePaise,
       nowIso,
       id,
     ]
@@ -1498,7 +1511,7 @@ export async function exportAllData(): Promise<BackupPayload> {
       db.query('SELECT id, amount, month, source FROM income ORDER BY id'),
       db.query('SELECT id, month, category_id, amount FROM budgets ORDER BY id'),
       db.query(
-        "SELECT id, name, category, priority, expected_purchase_date, COALESCE(notes, '') AS notes, status, completed_at, expense_id, created_at, updated_at FROM shopping_items ORDER BY id"
+        "SELECT id, name, category, priority, expected_purchase_date, COALESCE(notes, '') AS notes, COALESCE(price_paise, 0) AS price_paise, status, completed_at, expense_id, created_at, updated_at FROM shopping_items ORDER BY id"
       ),
       db.query(
         "SELECT id, date, slot, tiffin_type, price_paise, COALESCE(note, '') AS note, created_at FROM tiffin_logs ORDER BY id"
@@ -1510,7 +1523,7 @@ export async function exportAllData(): Promise<BackupPayload> {
         "SELECT id, month, paid_on, amount_paise, COALESCE(note, '') AS note, created_at FROM tiffin_advance_entries ORDER BY id"
       ),
       db.query(
-        'SELECT id, title, content, created_at, updated_at FROM notes ORDER BY id'
+        'SELECT id, title, content, COALESCE(is_locked, 0) AS is_locked, created_at, updated_at FROM notes ORDER BY id'
       ),
       db.query(
         'SELECT id, label, amount, category_id, created_at FROM expense_templates ORDER BY id'
@@ -1622,14 +1635,15 @@ export async function importBackupData(
       for (const s of backupShopping) {
         await db.run(
           `INSERT INTO shopping_items
-             (name, category, priority, expected_purchase_date, notes, status, completed_at, expense_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+             (name, category, priority, expected_purchase_date, notes, price_paise, status, completed_at, expense_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
           [
             s.name,
             s.category,
             s.priority,
             s.expected_purchase_date ?? null,
             s.notes ?? '',
+            s.price_paise ?? 0,
             s.status,
             s.completed_at ?? null,
             s.created_at,
@@ -1690,8 +1704,8 @@ export async function importBackupData(
 
       for (const note of backupNotes) {
         await db.run(
-          'INSERT INTO notes (title, content, created_at, updated_at) VALUES (?, ?, ?, ?)',
-          [note.title, note.content, note.created_at, note.updated_at],
+          'INSERT INTO notes (title, content, is_locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+          [note.title, note.content, note.is_locked ? 1 : 0, note.created_at, note.updated_at],
           false
         );
         notesImported += 1;
@@ -1862,14 +1876,15 @@ export async function importBackupData(
         if (existingShopKeys.has(sig)) continue;
         await db.run(
           `INSERT INTO shopping_items
-             (name, category, priority, expected_purchase_date, notes, status, completed_at, expense_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+             (name, category, priority, expected_purchase_date, notes, price_paise, status, completed_at, expense_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
           [
             s.name,
             s.category,
             s.priority,
             s.expected_purchase_date ?? null,
             s.notes ?? '',
+            s.price_paise ?? 0,
             s.status,
             s.completed_at ?? null,
             s.created_at,
@@ -1983,8 +1998,8 @@ export async function importBackupData(
         const sig = JSON.stringify([note.title, note.content, note.created_at]);
         if (existingNoteKeys.has(sig)) continue;
         await db.run(
-          'INSERT INTO notes (title, content, created_at, updated_at) VALUES (?, ?, ?, ?)',
-          [note.title, note.content, note.created_at, note.updated_at],
+          'INSERT INTO notes (title, content, is_locked, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+          [note.title, note.content, note.is_locked ? 1 : 0, note.created_at, note.updated_at],
           false
         );
         existingNoteKeys.add(sig);

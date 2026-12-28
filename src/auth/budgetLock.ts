@@ -11,8 +11,12 @@ interface StoredBudgetPin {
 }
 
 interface BudgetLockPluginInterface {
-  isAvailable(): Promise<{ available: boolean }>;
-  authenticate(options?: { title?: string; subtitle?: string }): Promise<void>;
+  isAvailable(options?: { biometricOnly?: boolean }): Promise<{ available: boolean }>;
+  authenticate(options?: {
+    title?: string;
+    subtitle?: string;
+    biometricOnly?: boolean;
+  }): Promise<void>;
 }
 
 const BudgetLockNative = registerPlugin<BudgetLockPluginInterface>('BudgetLock');
@@ -109,5 +113,30 @@ export async function authenticateWithBiometric(): Promise<void> {
   await BudgetLockNative.authenticate({
     title: 'Unlock Monthly Budgets',
     subtitle: 'Approve with fingerprint, face, or device PIN',
+  });
+}
+
+// Check whether strict biometric (fingerprint) unlock is available without device PIN fallback
+export async function isStrictFingerprintAvailable(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) {
+    return false;
+  }
+  try {
+    const res = await BudgetLockNative.isAvailable({ biometricOnly: true });
+    return Boolean(res?.available);
+  } catch {
+    return false;
+  }
+}
+
+// Trigger strict biometric-only prompt (no device PIN/pattern fallback)
+export async function authenticateFingerprintOnly(
+  title: string,
+  subtitle: string
+): Promise<void> {
+  await BudgetLockNative.authenticate({
+    title,
+    subtitle,
+    biometricOnly: true,
   });
 }

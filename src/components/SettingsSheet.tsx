@@ -39,6 +39,7 @@ import {
   setAppTheme,
 } from '../theme/themeService';
 import { CheckIcon, EditIcon, TrashIcon, XIcon } from './Icons';
+import { showSuccessToast } from './toastService';
 
 const CATEGORY_COLOR_SWATCHES = [
   '#7138C5',
@@ -378,6 +379,7 @@ export default function SettingsSheet({
       } else {
         await addCategory(catNameDraft, catColorDraft, catParentDraft);
         setMessage('Category added.');
+        showSuccessToast('Category added');
       }
       const list = await getCategories();
       setCategories(list);

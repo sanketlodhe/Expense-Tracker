@@ -16,6 +16,7 @@ import {
   XIcon,
 } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
+import { showSuccessToast } from '../components/toastService';
 import TransactionModal from '../components/TransactionModal';
 import {
   type CategorySpend,
@@ -195,6 +196,7 @@ export default function Home({
     setSavingBudget(true);
     try {
       await upsertBudget(monthKey, 0, Math.round(rupees * 100));
+      showSuccessToast('Monthly budget saved');
       setShowBudgetSheet(false);
       setBudgetError('');
       onDataChanged();
@@ -250,6 +252,7 @@ export default function Home({
     setTiffinBusy(true);
     try {
       await setTiffinSlot(todayKey, slot, nextType, price);
+      if (nextType !== null) showSuccessToast('Tiffin added');
       onDataChanged();
     } catch (e) {
       setError('Could not update tiffin: ' + String(e));
@@ -266,6 +269,7 @@ export default function Home({
     setTiffinBusy(true);
     try {
       await addExtraTiffin(todayKey, type, price);
+      showSuccessToast('Extra tiffin added');
       onDataChanged();
     } catch (e) {
       setError('Could not add extra tiffin: ' + String(e));

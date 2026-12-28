@@ -1,6 +1,6 @@
 // src/App.tsx
-import { MotionConfig, motion } from 'framer-motion';
-import { useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion';
+import { useEffect, useRef, useState } from 'react';
 import {
   type AuthSession,
   getActiveSession,
@@ -12,6 +12,7 @@ import {
   HomeIcon,
   PlusCircleIcon,
   UtensilsIcon,
+  CheckIcon,
 } from './components/Icons';
 import SideDrawer, { type AppRoute } from './components/SideDrawer';
 import SettingsSheet from './components/SettingsSheet';
@@ -24,6 +25,7 @@ import Reports, { type ReportsSubTab } from './screens/Reports';
 import ShoppingList from './screens/ShoppingList';
 import TiffinTracker, { type TiffinBillPrefill } from './screens/TiffinTracker';
 import Notes from './screens/Notes';
+import { subscribeToSuccessToast } from './components/toastService';
 
 type ProtectedRoute = AppRoute;
 
@@ -54,6 +56,31 @@ function parseHashRoute(): ProtectedRoute | 'login' {
 }
 
 export default function App() {
+  const prefersReducedMotion = useReducedMotion();
+  const toastTimerRef = useRef<number | null>(null);
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  const toastIdRef = useRef(0);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToSuccessToast((message) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastIdRef.current += 1;
+      setToast({ id: toastIdRef.current, message });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, 2600);
+    });
+    return () => {
+      unsubscribe();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   // Authentication session hydrated from sessionStorage / localStorage
   const [session, setSession] = useState<AuthSession | null>(() => getActiveSession());
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -377,6 +404,42 @@ export default function App() {
           setSession(getActiveSession());
         }}
       />
+
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key={toast.id}
+            className="app-success-toast"
+            role="status"
+            aria-live="polite"
+            initial={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, y: 18, scale: 0.94 }
+            }
+            animate={
+              prefersReducedMotion
+                ? { opacity: 1 }
+                : { opacity: 1, y: 0, scale: 1 }
+            }
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, y: 12, scale: 0.96 }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 420, damping: 30 }
+            }
+          >
+            <span className="app-success-toast-icon" aria-hidden="true">
+              <CheckIcon size={17} />
+            </span>
+            <span>{toast.message}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Fixed 4-item Bottom Navigation */}
       <nav className="bottom-nav" aria-label="Main navigation">

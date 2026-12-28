@@ -504,6 +504,64 @@ h3 {
   -webkit-line-clamp: 3;
 }
 
+.note-card--locked .note-card-open {
+  min-height: 44px;
+  justify-content: center;
+}
+
+.note-title-wrap {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.note-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--purple-light);
+  color: var(--purple);
+}
+
+.note-lock-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.note-lock-toggle input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--purple);
+}
+
+.note-lock-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.note-lock-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .note-card-actions {
   display: flex;
   gap: 4px;
@@ -1853,6 +1911,41 @@ button.danger {
   cursor: pointer;
 }
 
+.app-success-toast {
+  position: fixed;
+  z-index: 70;
+  left: 16px;
+  right: 16px;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  width: fit-content;
+  max-width: min(440px, calc(100vw - 32px));
+  min-height: 54px;
+  margin: 0 auto;
+  padding: 9px 17px 9px 10px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  background: var(--purple-dark);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 12px 34px rgba(36, 33, 43, 0.28);
+}
+
+.app-success-toast-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  background: var(--purple-light);
+  color: var(--purple-dark);
+}
+
 /* Shimmer skeletons */
 @keyframes shimmer-sweep {
   0% {
@@ -2020,6 +2113,55 @@ button.danger {
 }
 
 /* Shopping List screen */
+.shopping-monthly-total {
+  min-height: 94px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-left: 4px solid var(--purple);
+}
+
+.shopping-monthly-total-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.shopping-monthly-total-copy strong {
+  color: var(--purple-dark);
+  font-size: 25px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.shopping-monthly-note {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.shopping-month-switcher {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.shopping-month-switcher .icon-btn-sm {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.shopping-month-switcher .icon-btn-sm:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .shopping-toolbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) repeat(2, minmax(130px, 180px));
@@ -2189,6 +2331,12 @@ button.danger {
   font-weight: 600;
 }
 
+.shopping-item-price {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .shopping-name {
   font-size: 15px;
   font-weight: 600;
@@ -2274,6 +2422,25 @@ button.danger {
 }
 
 @media (max-width: 640px) {
+  .shopping-monthly-total {
+    align-items: flex-start;
+    padding: 14px;
+  }
+
+  .shopping-monthly-total-copy strong {
+    font-size: 22px;
+  }
+
+  .shopping-month-switcher {
+    gap: 2px;
+    font-size: 12px;
+  }
+
+  .shopping-month-switcher .icon-btn-sm {
+    min-width: 32px;
+    min-height: 36px;
+  }
+
   .shopping-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;

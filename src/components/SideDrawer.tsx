@@ -45,7 +45,7 @@ const drawerLinks: {
   { route: 'reports', label: 'Reports', Icon: ReportsIcon },
   { route: 'shopping', label: 'Shopping list', Icon: ShoppingBagIcon },
   { route: 'tiffin', label: 'Tiffin tracker', Icon: UtensilsIcon },
-  { route: 'notes', label: 'Notes', Icon: NotesIcon },
+  { route: 'notes', label: 'Personal Data', Icon: NotesIcon },
 ];
 
 export function SideMenuButton({ onClick }: { onClick: () => void }) {

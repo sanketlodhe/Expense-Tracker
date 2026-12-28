@@ -59,6 +59,7 @@ const SCHEMA = `
     priority               TEXT NOT NULL DEFAULT 'Medium',
     expected_purchase_date TEXT,
     notes                  TEXT NOT NULL DEFAULT '',
+    price_paise             INTEGER NOT NULL DEFAULT 0,
     status                 TEXT NOT NULL DEFAULT 'pending',
     completed_at           TEXT,
     expense_id             INTEGER,
@@ -86,6 +87,7 @@ const SCHEMA = `
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     title      TEXT NOT NULL,
     content    TEXT NOT NULL DEFAULT '',
+    is_locked  INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -170,6 +172,26 @@ async function ensureExpensesPaymentModeColumn(conn: SQLiteDBConnection): Promis
   }
 }
 
+async function ensureShoppingPriceColumn(conn: SQLiteDBConnection): Promise<void> {
+  const info = await conn.query('PRAGMA table_info(shopping_items)');
+  const columns = (info.values ?? []) as { name?: string }[];
+  if (!columns.some((col) => col.name === 'price_paise')) {
+    await conn.execute(
+      'ALTER TABLE shopping_items ADD COLUMN price_paise INTEGER NOT NULL DEFAULT 0'
+    );
+  }
+}
+
+async function ensureNotesLockedColumn(conn: SQLiteDBConnection): Promise<void> {
+  const info = await conn.query('PRAGMA table_info(notes)');
+  const columns = (info.values ?? []) as { name?: string }[];
+  if (!columns.some((col) => col.name === 'is_locked')) {
+    await conn.execute(
+      'ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0'
+    );
+  }
+}
+
 // Copy any legacy single-value monthly advances into dated entries once
 async function migrateLegacyTiffinAdvances(conn: SQLiteDBConnection): Promise<void> {
   const legacyRes = await conn.query(
@@ -229,6 +251,8 @@ async function openDb(): Promise<SQLiteDBConnection> {
   await ensureExpensesDetailsColumn(conn);
   await ensureExpensesPaymentModeColumn(conn);
   await ensureCategoriesParentColumn(conn);
+  await ensureShoppingPriceColumn(conn);
+  await ensureNotesLockedColumn(conn);
   await migrateLegacyTiffinAdvances(conn);
 
   // Add the starter categories, skipping any that already exist

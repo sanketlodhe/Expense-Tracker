@@ -201,6 +201,7 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
         id: typeof item.id === 'number' && Number.isInteger(item.id) ? item.id : i + 1,
         title: item.title,
         content: item.content,
+        is_locked: item.is_locked === 1 || item.is_locked === true ? 1 : 0,
         created_at: item.created_at,
         updated_at: item.updated_at,
       });
@@ -266,6 +267,10 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
         !validPriorities.has(item.priority) ||
         typeof item.status !== 'string' ||
         !validStatuses.has(item.status) ||
+        (item.price_paise !== undefined &&
+          (typeof item.price_paise !== 'number' ||
+            !Number.isInteger(item.price_paise) ||
+            item.price_paise < 0)) ||
         typeof item.created_at !== 'string' ||
         typeof item.updated_at !== 'string'
       ) {
@@ -282,6 +287,7 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
             ? item.expected_purchase_date
             : null,
         notes: typeof item.notes === 'string' ? item.notes : '',
+        price_paise: typeof item.price_paise === 'number' ? item.price_paise : 0,
         status: item.status as ShoppingStatus,
         completed_at: typeof item.completed_at === 'string' ? item.completed_at : null,
         expense_id: typeof item.expense_id === 'number' ? item.expense_id : null,

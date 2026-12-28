@@ -97,6 +97,8 @@ Tables created by the current schema:
 
 The schema uses `CREATE TABLE IF NOT EXISTS` and indexes. The opening code also checks for a few older columns and adds them when needed. This is an additive migration approach: it is intended to keep existing records when the app is upgraded.
 
+Shopping list items also store an optional `price_paise`. The Shopping List's month selector totals prices only for items marked purchased in that month. This is a shopping-only total and is not included in Home, History, reports, or budgets unless the user separately chooses the existing Add to Expenses action.
+
 ### Amounts and deletion
 
 Money values are stored as whole **paise** in integer columns (100 paise = 1 rupee). The UI converts these values for display. Storing integers avoids floating-point rounding errors in calculations.

@@ -2,6 +2,7 @@
 import { motion, useReducedMotion } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 import { SideMenuButton } from '../components/SideDrawer';
+import { showSuccessToast } from '../components/toastService';
 import {
   type Category,
   type Expense,
@@ -228,6 +229,7 @@ export default function AddExpense({
           await linkShoppingItemToExpense(shoppingPrefill.id, newExpenseId);
         }
 
+        showSuccessToast('Expense saved');
         setSuccessMsg('Expense saved');
         transitionTimerRef.current = window.setTimeout(() => {
           onSaved();
@@ -266,6 +268,7 @@ export default function AddExpense({
         Math.round(rupees * 100),
         incomeSource.trim() || 'Salary'
       );
+      showSuccessToast('Income saved');
       setSuccessMsg('Income saved');
       transitionTimerRef.current = window.setTimeout(() => {
         onSaved();

@@ -2,11 +2,16 @@ import { format } from 'date-fns';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   EditIcon,
+  LockIcon,
   PlusCircleIcon,
   SearchIcon,
   TrashIcon,
   XIcon,
 } from '../components/Icons';
+import {
+  authenticateFingerprintOnly,
+  isStrictFingerprintAvailable,
+} from '../auth/budgetLock';
 import { SideMenuButton } from '../components/SideDrawer';
 import {
   type NoteEntry,
@@ -15,6 +20,7 @@ import {
   getNotes,
   updateNote,
 } from '../db/queries';
+import { showSuccessToast } from '../components/toastService';
 
 interface NotesProps {
   onOpenNavigation: () => void;
@@ -40,6 +46,8 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
   const [deletingNote, setDeletingNote] = useState<NoteEntry | null>(null);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [isLocked, setIsLocked] = useState(false);
+  const [deleteDoubleChecked, setDeleteDoubleChecked] = useState(false);
 
   async function loadNotes() {
     setLoading(true);
@@ -82,30 +90,79 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
   const filteredNotes = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return notes;
-    return notes.filter(
-      (note) =>
+    return notes.filter((note) => {
+      if (note.is_locked === 1) {
+        return note.title.toLowerCase().includes(query);
+      }
+      return (
         note.title.toLowerCase().includes(query) ||
         note.content.toLowerCase().includes(query)
-    );
+      );
+    });
   }, [notes, search]);
+
+  async function verifyFingerprint(subtitle: string): Promise<boolean> {
+    const available = await isStrictFingerprintAvailable();
+    if (!available) {
+      setError(
+        'Fingerprint is not available on this device. Locked items can only be accessed with a registered fingerprint.'
+      );
+      return false;
+    }
+
+    try {
+      await authenticateFingerprintOnly('Fingerprint Required', subtitle);
+      return true;
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : String(reason);
+      if (msg && !msg.toLowerCase().includes('cancel')) {
+        setError(msg);
+      }
+      return false;
+    }
+  }
 
   function startNewNote() {
     setEditingNote(null);
     setTitle('');
     setContent('');
+    setIsLocked(false);
     setError('');
     setFeedback('');
     setEditorOpen(true);
   }
 
-  function startEditing(note: NoteEntry) {
+  async function handleViewNote(note: NoteEntry) {
+    if (busy) return;
+    setError('');
+    setFeedback('');
+    if (note.is_locked === 1) {
+      const ok = await verifyFingerprint(`Verify fingerprint to open "${note.title}"`);
+      if (!ok) return;
+    }
+    setViewingNote(note);
+  }
+
+  async function startEditing(note: NoteEntry, alreadyUnlocked = false) {
+    if (busy) return;
+    setError('');
+    setFeedback('');
+    if (note.is_locked === 1 && !alreadyUnlocked) {
+      const ok = await verifyFingerprint(`Verify fingerprint to edit "${note.title}"`);
+      if (!ok) return;
+    }
     setViewingNote(null);
     setEditingNote(note);
     setTitle(note.title);
     setContent(note.content);
-    setError('');
-    setFeedback('');
+    setIsLocked(note.is_locked === 1);
     setEditorOpen(true);
+  }
+
+  function requestDelete(note: NoteEntry) {
+    setError('');
+    setDeleteDoubleChecked(false);
+    setDeletingNote(note);
   }
 
   function closeEditor() {
@@ -115,12 +172,38 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
     setError('');
   }
 
+  async function handleLockToggle(nextChecked: boolean) {
+    setError('');
+    if (!nextChecked) {
+      setIsLocked(false);
+      return;
+    }
+    const available = await isStrictFingerprintAvailable();
+    if (!available) {
+      setError(
+        'Fingerprint is not available on this device. Locked items require a registered fingerprint.'
+      );
+      return;
+    }
+    setIsLocked(true);
+  }
+
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cleanTitle = title.trim();
     if (!cleanTitle) {
-      setError('Add a title for this note.');
+      setError('Add a title for this entry.');
       return;
+    }
+
+    if (isLocked) {
+      const available = await isStrictFingerprintAvailable();
+      if (!available) {
+        setError(
+          'Fingerprint is not available on this device. Turn off the lock or register a fingerprint.'
+        );
+        return;
+      }
     }
 
     setBusy(true);
@@ -128,18 +211,18 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
     setFeedback('');
     try {
       if (editingNote) {
-        await updateNote(editingNote.id, cleanTitle, content);
-        setFeedback('Note updated.');
+        await updateNote(editingNote.id, cleanTitle, content, isLocked);
+        setFeedback('Personal data updated.');
       } else {
-        await addNote(cleanTitle, content);
-        setFeedback('Note saved.');
+        await addNote(cleanTitle, content, isLocked);
+        showSuccessToast('Personal data saved');
       }
       setEditorOpen(false);
       setEditingNote(null);
       await loadNotes();
     } catch (reason) {
       setError(
-        'Could not save note: ' +
+        'Could not save entry: ' +
           (reason instanceof Error ? reason.message : String(reason))
       );
     } finally {
@@ -149,18 +232,30 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
 
   async function handleDelete() {
     if (!deletingNote) return;
+    if (deletingNote.is_locked === 1) {
+      if (!deleteDoubleChecked) {
+        setError('Confirm the double-check box before deleting a locked item.');
+        return;
+      }
+      const ok = await verifyFingerprint(
+        `Verify fingerprint to delete "${deletingNote.title}"`
+      );
+      if (!ok) return;
+    }
+
     setBusy(true);
     setError('');
     setFeedback('');
     try {
       await deleteNote(deletingNote.id);
       setDeletingNote(null);
+      setDeleteDoubleChecked(false);
       setViewingNote(null);
-      setFeedback('Note deleted.');
+      setFeedback('Entry deleted.');
       await loadNotes();
     } catch (reason) {
       setError(
-        'Could not delete note: ' +
+        'Could not delete entry: ' +
           (reason instanceof Error ? reason.message : String(reason))
       );
     } finally {
@@ -174,26 +269,26 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
         <div className="top-header-left">
           <SideMenuButton onClick={onOpenNavigation} />
           <div>
-            <h1 className="screen-title">Notes</h1>
+            <h1 className="screen-title">Personal Data</h1>
             <p className="screen-subtitle">
-              {notes.length} {notes.length === 1 ? 'note' : 'notes'} saved on this device
+              {notes.length} {notes.length === 1 ? 'item' : 'items'} saved on this device
             </p>
           </div>
         </div>
         <button type="button" className="pill-action notes-add-button" onClick={startNewNote}>
           <PlusCircleIcon size={17} />
-          <span>New note</span>
+          <span>New entry</span>
         </button>
       </header>
 
       <label className="notes-search">
         <SearchIcon size={18} />
-        <span className="visually-hidden">Search notes</span>
+        <span className="visually-hidden">Search personal data</span>
         <input
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search your notes"
+          placeholder="Search personal data"
         />
       </label>
 
@@ -201,64 +296,79 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
       {error && <p className="error notes-feedback" role="alert">{error}</p>}
 
       {loading ? (
-        <div className="notes-list" aria-label="Loading notes">
+        <div className="notes-list" aria-label="Loading personal data">
           {[0, 1, 2].map((item) => (
             <div className="notes-skeleton" key={item} />
           ))}
         </div>
       ) : filteredNotes.length > 0 ? (
         <div className="notes-list">
-          {filteredNotes.map((note) => (
-            <article className="note-card" key={note.id}>
-              <button
-                type="button"
-                className="note-card-open"
-                aria-label={`View note: ${note.title}`}
-                onClick={() => setViewingNote(note)}
+          {filteredNotes.map((note) => {
+            const locked = note.is_locked === 1;
+            return (
+              <article
+                className={locked ? 'note-card note-card--locked' : 'note-card'}
+                key={note.id}
               >
-                <span className="note-card-heading">
-                  <strong>{note.title}</strong>
-                  <time dateTime={note.updated_at}>{formatNoteDate(note.updated_at)}</time>
-                </span>
-                <span className="note-card-preview">
-                  {note.content.trim() || 'No details added'}
-                </span>
-              </button>
-              <div className="note-card-actions">
                 <button
                   type="button"
-                  className="icon-btn"
-                  aria-label={`Edit note: ${note.title}`}
-                  onClick={() => startEditing(note)}
+                  className="note-card-open"
+                  aria-label={`View entry: ${note.title}`}
+                  onClick={() => void handleViewNote(note)}
                 >
-                  <EditIcon size={17} />
+                  <span className="note-card-heading">
+                    <span className="note-title-wrap">
+                      {locked && (
+                        <span className="note-lock-badge" aria-label="Fingerprint locked">
+                          <LockIcon size={12} />
+                        </span>
+                      )}
+                      <strong>{note.title}</strong>
+                    </span>
+                    <time dateTime={note.updated_at}>{formatNoteDate(note.updated_at)}</time>
+                  </span>
+                  {!locked && (
+                    <span className="note-card-preview">
+                      {note.content.trim() || 'No details added'}
+                    </span>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  className="icon-btn note-delete-button"
-                  aria-label={`Delete note: ${note.title}`}
-                  onClick={() => setDeletingNote(note)}
-                >
-                  <TrashIcon size={17} />
-                </button>
-              </div>
-            </article>
-          ))}
+                <div className="note-card-actions">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Edit entry: ${note.title}`}
+                    onClick={() => void startEditing(note)}
+                  >
+                    <EditIcon size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn note-delete-button"
+                    aria-label={`Delete entry: ${note.title}`}
+                    onClick={() => requestDelete(note)}
+                  >
+                    <TrashIcon size={17} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       ) : (
         <section className="notes-empty">
           <span className="notes-empty-mark" aria-hidden="true">
             <EditIcon size={22} />
           </span>
-          <h2>{search.trim() ? 'No matching notes' : 'A clear place for your thoughts'}</h2>
+          <h2>{search.trim() ? 'No matching items' : 'Keep your personal details safe'}</h2>
           <p>
             {search.trim()
               ? 'Try another word or clear your search.'
-              : 'Save reminders, plans, and useful details here.'}
+              : 'Save private details, IDs, or reminders with optional fingerprint lock.'}
           </p>
           {!search.trim() && (
             <button type="button" className="primary" onClick={startNewNote}>
-              Write a note
+              Add personal data
             </button>
           )}
         </section>
@@ -275,13 +385,13 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
           >
             <div className="sheet-top">
               <div>
-                <h2 id="notes-editor-title">{editingNote ? 'Edit note' : 'New note'}</h2>
-                <p className="muted">Keep a thought or reminder close at hand.</p>
+                <h2 id="notes-editor-title">{editingNote ? 'Edit entry' : 'New entry'}</h2>
+                <p className="muted">Stored privately on this device.</p>
               </div>
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Close note editor"
+                aria-label="Close entry editor"
                 disabled={busy}
                 onClick={closeEditor}
               >
@@ -297,12 +407,12 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
                   type="text"
                   value={title}
                   maxLength={TITLE_LIMIT}
-                  placeholder="Give this note a name"
+                  placeholder="Give this entry a name"
                   onChange={(event) => setTitle(event.target.value)}
                 />
               </label>
               <label className="field">
-                Note
+                Details
                 <textarea
                   value={content}
                   maxLength={CONTENT_LIMIT}
@@ -311,6 +421,22 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
                   onChange={(event) => setContent(event.target.value)}
                 />
               </label>
+              <label className="note-lock-toggle">
+                <input
+                  type="checkbox"
+                  checked={isLocked}
+                  onChange={(event) => void handleLockToggle(event.target.checked)}
+                />
+                <span className="note-lock-toggle-text">
+                  <span className="note-lock-toggle-title">
+                    <LockIcon size={15} />
+                    Lock with fingerprint
+                  </span>
+                  <span className="muted">
+                    Requires fingerprint to view, edit, or delete
+                  </span>
+                </span>
+              </label>
               <div className="notes-editor-meta">
                 <span>{content.length.toLocaleString('en-IN')} / {CONTENT_LIMIT.toLocaleString('en-IN')}</span>
                 <span>Saved only on this device</span>
@@ -318,7 +444,7 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
               {error && <p className="error" role="alert">{error}</p>}
               <div className="sheet-actions notes-editor-actions">
                 <button type="submit" className="primary" disabled={busy}>
-                  {busy ? 'Saving...' : editingNote ? 'Save changes' : 'Save note'}
+                  {busy ? 'Saving...' : editingNote ? 'Save changes' : 'Save entry'}
                 </button>
                 <button
                   type="button"
@@ -353,7 +479,7 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Close note"
+                aria-label="Close entry"
                 onClick={() => setViewingNote(null)}
               >
                 <XIcon size={18} />
@@ -366,15 +492,15 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
               <button
                 type="button"
                 className="primary"
-                onClick={() => startEditing(viewingNote)}
+                onClick={() => void startEditing(viewingNote, true)}
               >
                 <EditIcon size={16} />
-                Edit note
+                Edit entry
               </button>
               <button
                 type="button"
                 className="secondary"
-                onClick={() => setDeletingNote(viewingNote)}
+                onClick={() => requestDelete(viewingNote)}
               >
                 <TrashIcon size={16} />
                 Delete
@@ -385,7 +511,15 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
       )}
 
       {deletingNote && (
-        <div className="sheet-backdrop" onClick={() => !busy && setDeletingNote(null)}>
+        <div
+          className="sheet-backdrop"
+          onClick={() => {
+            if (!busy) {
+              setDeletingNote(null);
+              setDeleteDoubleChecked(false);
+            }
+          }}
+        >
           <section
             className="sheet notes-delete-dialog"
             role="alertdialog"
@@ -395,9 +529,15 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
           >
             <div className="sheet-top">
               <div>
-                <h2 id="notes-delete-title">Delete this note?</h2>
+                <h2 id="notes-delete-title">
+                  {deletingNote.is_locked === 1
+                    ? 'Delete locked personal data?'
+                    : 'Delete this entry?'}
+                </h2>
                 <p className="muted">
-                  &quot;{deletingNote.title}&quot; will be removed from this device.
+                  {deletingNote.is_locked === 1
+                    ? `"${deletingNote.title}" is fingerprint locked. Confirm below and verify your fingerprint to delete it permanently.`
+                    : `"${deletingNote.title}" will be removed from this device.`}
                 </p>
               </div>
               <button
@@ -405,28 +545,57 @@ export default function Notes({ onOpenNavigation }: NotesProps) {
                 className="icon-btn"
                 aria-label="Cancel delete"
                 disabled={busy}
-                onClick={() => setDeletingNote(null)}
+                onClick={() => {
+                  setDeletingNote(null);
+                  setDeleteDoubleChecked(false);
+                }}
               >
                 <XIcon size={18} />
               </button>
             </div>
+            {deletingNote.is_locked === 1 && (
+              <label className="note-lock-toggle">
+                <input
+                  type="checkbox"
+                  checked={deleteDoubleChecked}
+                  onChange={(event) => {
+                    setDeleteDoubleChecked(event.target.checked);
+                    setError('');
+                  }}
+                />
+                <span className="note-lock-toggle-text">
+                  <span className="note-lock-toggle-title">
+                    I confirm deleting this locked item
+                  </span>
+                </span>
+              </label>
+            )}
             {error && <p className="error" role="alert">{error}</p>}
             <div className="sheet-actions">
               <button
                 type="button"
                 className="danger"
-                disabled={busy}
-                onClick={handleDelete}
+                disabled={
+                  busy || (deletingNote.is_locked === 1 && !deleteDoubleChecked)
+                }
+                onClick={() => void handleDelete()}
               >
-                {busy ? 'Deleting...' : 'Delete note'}
+                {busy
+                  ? 'Deleting...'
+                  : deletingNote.is_locked === 1
+                    ? 'Verify Fingerprint & Delete'
+                    : 'Delete entry'}
               </button>
               <button
                 type="button"
                 className="secondary"
                 disabled={busy}
-                onClick={() => setDeletingNote(null)}
+                onClick={() => {
+                  setDeletingNote(null);
+                  setDeleteDoubleChecked(false);
+                }}
               >
-                Keep note
+                Keep entry
               </button>
             </div>
           </section>

@@ -15,6 +15,7 @@ import {
   XIcon,
 } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
+import { showSuccessToast } from '../components/toastService';
 import {
   exportExpensesCsvAndShare,
   exportExpensesPdfAndShare,
@@ -302,6 +303,7 @@ export default function Reports({
         editingBudgetTarget.categoryId,
         Math.round(rupees * 100)
       );
+      showSuccessToast('Budget saved');
       setEditingBudgetTarget(null);
       onDataChanged();
     } catch (e) {
@@ -357,6 +359,7 @@ export default function Reports({
     setSavingIncome(true);
     try {
       await upsertIncome(monthKey, Math.round(rupees * 100));
+      showSuccessToast('Income saved');
       setShowIncomeModal(false);
       onDataChanged();
     } catch (e) {

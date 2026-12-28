@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   CheckIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   EditIcon,
   PlusCircleIcon,
   SearchIcon,
@@ -23,6 +24,8 @@ import {
   toggleShoppingItemStatus,
   updateShoppingItem,
 } from '../db/queries';
+import { formatRupees, shiftMonth } from '../db/ranges';
+import { showSuccessToast } from '../components/toastService';
 
 const SHOPPING_CATEGORIES: ShoppingCategory[] = [
   'Groceries',
@@ -36,6 +39,7 @@ const SHOPPING_CATEGORIES: ShoppingCategory[] = [
 ];
 
 const PRIORITIES: ShoppingPriority[] = ['High', 'Medium', 'Low'];
+const MAX_PRICE_RUPEES = 100_000_000;
 
 const PRIORITY_RANK: Record<ShoppingPriority, number> = {
   High: 0,
@@ -86,10 +90,12 @@ export default function ShoppingList({
   const [itemName, setItemName] = useState('');
   const [itemCategory, setItemCategory] = useState<ShoppingCategory>('Shopping');
   const [itemPriority, setItemPriority] = useState<ShoppingPriority>('Medium');
+  const [itemPrice, setItemPrice] = useState('');
   const [expectedDate, setExpectedDate] = useState('');
   const [itemNotes, setItemNotes] = useState('');
   const [formError, setFormError] = useState('');
   const [savingForm, setSavingForm] = useState(false);
+  const [summaryMonth, setSummaryMonth] = useState(() => new Date());
 
   // Delete confirmation modal state
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<ShoppingItem | null>(null);
@@ -152,12 +158,32 @@ export default function ShoppingList({
     () => filteredItems.filter((i) => i.status === 'purchased'),
     [filteredItems]
   );
+  const summaryMonthKey = format(summaryMonth, 'yyyy-MM');
+  const monthlyShoppingSpend = useMemo(
+    () =>
+      items.reduce((total, item) => {
+        if (item.status !== 'purchased' || !item.completed_at || item.price_paise <= 0) {
+          return total;
+        }
+        const completedDate = new Date(item.completed_at);
+        if (
+          Number.isNaN(completedDate.getTime()) ||
+          format(completedDate, 'yyyy-MM') !== summaryMonthKey
+        ) {
+          return total;
+        }
+        return total + item.price_paise;
+      }, 0),
+    [items, summaryMonthKey]
+  );
+  const isSummaryCurrentMonth = summaryMonthKey === format(new Date(), 'yyyy-MM');
 
   function openAddModal() {
     setEditingItem(null);
     setItemName('');
     setItemCategory('Shopping');
     setItemPriority('Medium');
+    setItemPrice('');
     setExpectedDate('');
     setItemNotes('');
     setFormError('');
@@ -169,6 +195,7 @@ export default function ShoppingList({
     setItemName(item.name);
     setItemCategory(item.category);
     setItemPriority(item.priority);
+    setItemPrice(item.price_paise > 0 ? String(item.price_paise / 100) : '');
     setExpectedDate(item.expected_purchase_date ?? '');
     setItemNotes(item.notes ?? '');
     setFormError('');
@@ -187,6 +214,15 @@ export default function ShoppingList({
       setFormError('Select a category');
       return;
     }
+    const priceRupees = itemPrice.trim() ? Number(itemPrice) : 0;
+    if (
+      !Number.isFinite(priceRupees) ||
+      priceRupees < 0 ||
+      priceRupees > MAX_PRICE_RUPEES
+    ) {
+      setFormError('Enter a valid item price.');
+      return;
+    }
 
     setSavingForm(true);
     setFormError('');
@@ -200,6 +236,7 @@ export default function ShoppingList({
           priority: itemPriority,
           expectedPurchaseDate: expectedDate || null,
           notes: itemNotes,
+          pricePaise: Math.round(priceRupees * 100),
         });
         setFeedback('Item updated');
       } else {
@@ -209,8 +246,9 @@ export default function ShoppingList({
           priority: itemPriority,
           expectedPurchaseDate: expectedDate || null,
           notes: itemNotes,
+          pricePaise: Math.round(priceRupees * 100),
         });
-        setFeedback('Item added to shopping list');
+        showSuccessToast('Added to your shopping list');
       }
       setShowForm(false);
       onDataChanged();
@@ -227,6 +265,9 @@ export default function ShoppingList({
     setFeedback('');
     try {
       await toggleShoppingItemStatus(item.id, nextStatus);
+      if (nextStatus === 'purchased' && item.price_paise > 0) {
+        showSuccessToast('Added to monthly shopping spend');
+      }
       onDataChanged();
     } catch (e) {
       setError('Could not update item status: ' + String(e));
@@ -290,6 +331,36 @@ export default function ShoppingList({
           <span>Add item</span>
         </button>
       </header>
+
+      <section className="card shopping-monthly-total" aria-label="Monthly shopping total">
+        <div className="shopping-monthly-total-copy">
+          <span className="muted">Shopping spend</span>
+          <strong>{formatRupees(monthlyShoppingSpend)}</strong>
+          <span className="shopping-monthly-note">
+            Purchased items only. Separate from Expenses.
+          </span>
+        </div>
+        <div className="shopping-month-switcher">
+          <button
+            type="button"
+            className="icon-btn-sm"
+            aria-label="Previous month"
+            onClick={() => setSummaryMonth((month) => shiftMonth(month, -1))}
+          >
+            <ChevronLeftIcon size={17} />
+          </button>
+          <span>{format(summaryMonth, 'MMM yyyy')}</span>
+          <button
+            type="button"
+            className="icon-btn-sm"
+            aria-label="Next month"
+            disabled={isSummaryCurrentMonth}
+            onClick={() => setSummaryMonth((month) => shiftMonth(month, 1))}
+          >
+            <ChevronRightIcon size={17} />
+          </button>
+        </div>
+      </section>
 
       {feedback && (
         <p className="success" style={{ marginBottom: 10 }}>
@@ -447,6 +518,11 @@ export default function ShoppingList({
                           </div>
                           <div className="shopping-meta">
                             <span className="shopping-category-tag">{item.category}</span>
+                            {item.price_paise > 0 && (
+                              <span className="shopping-item-price">
+                                {formatRupees(item.price_paise)}
+                              </span>
+                            )}
                             {item.expected_purchase_date && (
                               <span>
                                 Expected {formatDisplayDate(item.expected_purchase_date)}
@@ -508,6 +584,11 @@ export default function ShoppingList({
                               <span className="shopping-category-tag">
                                 {item.category}
                               </span>
+                              {item.price_paise > 0 && (
+                                <span className="shopping-item-price">
+                                  {formatRupees(item.price_paise)}
+                                </span>
+                              )}
                               {item.completed_at && (
                                 <span>
                                   Purchased {formatDisplayDate(item.completed_at)}
@@ -542,6 +623,14 @@ export default function ShoppingList({
                           </div>
 
                           <div className="shopping-actions">
+                            <button
+                              type="button"
+                              className="icon-btn-sm"
+                              aria-label={`Edit ${item.name}`}
+                              onClick={() => openEditModal(item)}
+                            >
+                              <EditIcon size={15} />
+                            </button>
                             <button
                               type="button"
                               className="icon-btn-sm danger-icon"
@@ -631,6 +720,23 @@ export default function ShoppingList({
                   ))}
                 </div>
               </div>
+
+              <label className="field">
+                Item Price (optional)
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  max={MAX_PRICE_RUPEES}
+                  step="0.01"
+                  placeholder="0.00"
+                  value={itemPrice}
+                  onChange={(event) => setItemPrice(event.target.value)}
+                />
+                <span className="muted">
+                  Added to the month total after you mark it purchased.
+                </span>
+              </label>
 
               <label className="field">
                 Expected Purchase Date (optional)

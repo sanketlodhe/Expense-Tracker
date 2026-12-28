@@ -13,6 +13,7 @@ import {
   XIcon,
 } from '../components/Icons';
 import { SideMenuButton } from '../components/SideDrawer';
+import { showSuccessToast } from '../components/toastService';
 import {
   type TiffinAdvanceEntry,
   type TiffinLogRow,
@@ -265,6 +266,7 @@ export default function TiffinTracker({
             ? rates.fullPaise
             : 0;
       await setTiffinSlot(activeSelectedDate, slot, nextType, price);
+      if (nextType !== null) showSuccessToast('Tiffin added');
       onDataChanged();
     } catch (e) {
       setError('Could not update tiffin: ' + String(e));
@@ -280,6 +282,7 @@ export default function TiffinTracker({
     try {
       const price = type === 'half' ? rates.halfPaise : rates.fullPaise;
       await addExtraTiffin(activeSelectedDate, type, price);
+      showSuccessToast('Extra tiffin added');
       onDataChanged();
     } catch (e) {
       setError('Could not add extra tiffin: ' + String(e));
@@ -371,6 +374,7 @@ export default function TiffinTracker({
         Math.round(rupees * 100),
         advanceNoteDraft
       );
+      showSuccessToast('Advance saved');
       setShowAdvanceSheet(false);
       onDataChanged();
     } catch (e) {

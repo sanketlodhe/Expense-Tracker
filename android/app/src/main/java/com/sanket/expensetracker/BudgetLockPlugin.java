@@ -21,10 +21,16 @@ public class BudgetLockPlugin extends Plugin {
             BiometricManager.Authenticators.BIOMETRIC_WEAK
                     | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
 
+    private static final int BIOMETRIC_ONLY_AUTHENTICATORS =
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
+                    | BiometricManager.Authenticators.BIOMETRIC_WEAK;
+
     @PluginMethod
     public void isAvailable(PluginCall call) {
+        boolean biometricOnly = Boolean.TRUE.equals(call.getBoolean("biometricOnly", false));
+        int authenticators = biometricOnly ? BIOMETRIC_ONLY_AUTHENTICATORS : ALLOWED_AUTHENTICATORS;
         BiometricManager manager = BiometricManager.from(getContext());
-        int status = manager.canAuthenticate(ALLOWED_AUTHENTICATORS);
+        int status = manager.canAuthenticate(authenticators);
         JSObject ret = new JSObject();
         ret.put("available", status == BiometricManager.BIOMETRIC_SUCCESS);
         call.resolve(ret);
@@ -38,9 +44,16 @@ public class BudgetLockPlugin extends Plugin {
             return;
         }
 
+        boolean biometricOnly = Boolean.TRUE.equals(call.getBoolean("biometricOnly", false));
+        int authenticators = biometricOnly ? BIOMETRIC_ONLY_AUTHENTICATORS : ALLOWED_AUTHENTICATORS;
+
         BiometricManager manager = BiometricManager.from(getContext());
-        if (manager.canAuthenticate(ALLOWED_AUTHENTICATORS) != BiometricManager.BIOMETRIC_SUCCESS) {
-            call.reject("Biometric or device lock is not configured on this device");
+        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            call.reject(
+                    biometricOnly
+                            ? "Fingerprint or biometric unlock is not configured on this device"
+                            : "Biometric or device lock is not configured on this device"
+            );
             return;
         }
 
@@ -67,13 +80,16 @@ public class BudgetLockPlugin extends Plugin {
                         }
                     });
 
-            BiometricPrompt.PromptInfo promptInfo = new BiometricPrompt.PromptInfo.Builder()
+            BiometricPrompt.PromptInfo.Builder promptBuilder = new BiometricPrompt.PromptInfo.Builder()
                     .setTitle(title)
                     .setSubtitle(subtitle)
-                    .setAllowedAuthenticators(ALLOWED_AUTHENTICATORS)
-                    .build();
+                    .setAllowedAuthenticators(authenticators);
 
-            prompt.authenticate(promptInfo);
+            if (biometricOnly) {
+                promptBuilder.setNegativeButtonText("Cancel");
+            }
+
+            prompt.authenticate(promptBuilder.build());
         });
     }
 }
